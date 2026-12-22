@@ -48,11 +48,31 @@ jobs:
           CONFIG_GRUB_EFI_IMAGES=y
           CONFIG_LUCI_LANG_zh_Hans=y
           # CONFIG_PACKAGE_dnsmasq is not set
+          # CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Http_Proxy is not set
           EOF
           for p in dnsmasq-full luci luci-theme-argon luci-app-ttyd luci-app-openclash luci-app-ssr-plus luci-app-ssr-plus_INCLUDE_ShadowsocksR_Libev_Client luci-app-mosdns adguardhome tailscale luci-app-tailscale-community luci-app-ddns ddns-scripts ddns-scripts-cloudflare luci-app-ddns-go luci-app-lucky luci-app-upnp luci-app-samba4 kmod-igc kmod-igb kmod-r8169 kmod-e1000e; do
             echo "CONFIG_PACKAGE_$p=y" >> .config
           done
           make defconfig
+          python3 - <<'PY'
+          import re
+          cfg=open('.config').read()
+          on=set(re.findall(r'^CONFIG_(\S+?)=y$',cfg,re.M))
+          info=open('tmp/.packageinfo').read()
+          known=set(re.findall(r'^Package: (\S+)',info,re.M))
+          for l in re.findall(r'^Provides: (.+)$',info,re.M): known.update(x.lstrip('@+') for x in l.split())
+          bad=set()
+          for block in re.split(r'^(?=Package: )',info,flags=re.M):
+              m=re.match(r'Package: (\S+)',block); d=re.search(r'^Depends: (.+)$',block,re.M)
+              if not m or not d or 'PACKAGE_'+m[1] not in on: continue
+              for t in d[1].split():
+                  if not t.startswith('+'): continue
+                  cond,_,dep=t[1:].rpartition(':')
+                  if cond and (not re.fullmatch(r'!?[A-Za-z0-9_.+-]+',cond) or (cond.lstrip('!') in on)==cond.startswith('!')): continue
+                  if not dep.startswith('@') and dep not in known: bad.add(m[1]+' -> '+dep)
+          if bad: raise SystemExit('::error::缺少依赖: '+', '.join(sorted(bad)))
+          print('依赖检查通过')
+          PY
           for p in luci-app-openclash luci-app-ssr-plus luci-app-mosdns shadowsocksr-libev-ssr-redir; do
             grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "::error::缺少 $p"; exit 1; }
           done
